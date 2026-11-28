@@ -72,7 +72,10 @@ export async function POST(request: Request) {
 
     const errors: string[] = [];
     const messages: string[] = [];
-    const affectedObservers: Map<string, string[]> = new Map();
+    const affectedObservers: Map<
+      string,
+      { observationDate: string; sectionName: string }[]
+    > = new Map();
     const observerNames: Map<string, string> = new Map();
     let removedCount = 0;
 
@@ -104,9 +107,16 @@ export async function POST(request: Request) {
           observation.observer_id,
           observation.availability_id,
           user.email AS observer_email,
-          user.name AS observer_name
+          user.name AS observer_name,
+          availability.week AS week,
+          availability.time AS time,
+          section.day AS day,
+          section.course_name AS course_name,
+          section.section_name AS section_name
           FROM observation
           JOIN user ON observation.observer_id = user.id
+          LEFT JOIN availability ON observation.availability_id = availability.id
+          LEFT JOIN section ON availability.section_id = section.id
           WHERE observation.observee_id = ?`,
         )
         .bind(withdrewUser.id)
@@ -116,11 +126,24 @@ export async function POST(request: Request) {
           availability_id: string;
           observer_email: string;
           observer_name: string;
+          week: string | null;
+          time: string | null;
+          day: string | null;
+          course_name: string | null;
+          section_name: string | null;
         }>();
 
       for (const obs of observeeObs.results) {
         const existing = affectedObservers.get(obs.observer_email) ?? [];
-        existing.push(withdrewLAName);
+        existing.push({
+          observationDate:
+            [obs.week && `Week ${obs.week}`, obs.day, obs.time]
+              .filter(Boolean)
+              .join(", ") || "Unknown date",
+          sectionName:
+            [obs.course_name, obs.section_name].filter(Boolean).join(" ") ||
+            `Section with ${withdrewLAName}`,
+        });
 
         affectedObservers.set(obs.observer_email, existing);
         observerNames.set(obs.observer_email, obs.observer_name);
@@ -193,27 +216,24 @@ export async function POST(request: Request) {
       removedCount++;
     }
 
+    // Observer notification emails: disabled for now. To enable, uncomment and
+    // add `import { sendEmail } from "@/lib/email";` and
+    // `import { cancelledObservationEmail } from "@/lib/email-templates";`.
+    // Sends one email per cancelled observation (no batch API on Cloudflare).
     /*
-    if (affectedObservers.size > 0 && process.env.POSTMARK_SERVER_TOKEN) {
-      await fetch("https://api.postmarkapp.com/email/batchWithTemplates", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json",
-          "X-Postmark-Server-Token": process.env.POSTMARK_SERVER_TOKEN,
-        },
-        body: JSON.stringify({
-          Messages: [...affectedObservers].map(([email, withdrawnNames]) => ({
-            From: "admin@laprogramucla.com",
-            To: email,
-            TemplateId: 44230508,
-            TemplateModel: {
-              name: observerNames.get(email),
-              la_name: withdrawnNames.join(", "),
-            },
-          })),
-        }),
-      });
+    for (const [email, observations] of affectedObservers) {
+      for (const { observationDate, sectionName } of observations) {
+        const sent = await sendEmail({
+          to: email,
+          ...cancelledObservationEmail({
+            name: observerNames.get(email) ?? "there",
+            observationDate,
+            sectionName,
+          }),
+        });
+        if (sent) messages.push(`notified observer ${email}`);
+        else errors.push(`Failed to notify observer ${email}`);
+      }
     }
     */
 
