@@ -41,6 +41,15 @@
       "binding": "db_backups",
     },
   ],
+  // Cloudflare Email Service (Email Sending). `remote: true` makes local
+  // dev/preview send real email instead of simulating it.
+  "send_email": [
+    {
+      "name": "EMAIL",
+      "remote": true,
+      "allowed_sender_addresses": ["admin@laprogramucla.com"],
+    },
+  ],
   "kv_namespaces": [
     {
       "binding": "config",

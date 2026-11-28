@@ -60,7 +60,14 @@ npx wrangler d1 execute data --local --file scripts/testing.sql
 - Uses a single Cloudflare D1 database (`data` binding) for all storage — auth tables (`user`, `session`, `account`, `verification`) and app tables (`course`, `feedback`) share one DB.
 - The `user` table includes BetterAuth admin fields (`role`, `banned`, `banReason`, `banExpires`) and an `impersonatedBy` field on `session`.
 - The `auth.ts` module calls `getCloudflareContext()` to access the D1 binding at runtime — this is async, so a singleton pattern wraps the auth instance.
-- Magic links are sent via AWS SES (`lib/email.ts`). Before sending, the `user` table is checked — if no account exists for the email, a "no account found" email is sent instead of the magic link.
+- Magic links are sent via Cloudflare Email Service (the `EMAIL` binding) from `admin@laprogramucla.com` (`lib/email.ts`). Before sending, the `user` table is checked — if no account exists for the email, nothing is sent (only logged).
+
+#### Email (`lib/email.ts`, `lib/email-templates.ts`)
+
+- `sendEmail({ to, subject, html, text })` sends via `env.EMAIL.send()`; it never throws (failures are logged as `[email] failed ... <code>`). Templates are plain functions in `email-templates.ts` returning `{ subject, html, text }` with inline styles — there are no stored templates on the provider side.
+- **Local testing:** if a magic link points at `localhost`, it is printed to the terminal (`[email] login link for ...`) instead of emailed, so you can log in as any user without emailing them. Set `EMAIL_LOCAL_SEND=true` to email it for real — this only works with `npm run preview`, because `next dev` (wrangler's `getPlatformProxy`) does not provide `send_email` bindings.
+- This is keyed off the link's host, not an env flag, on purpose: OpenNext bakes `.env` values into every build (including `npm run deploy`), so a "don't send" flag in `.env` could reach production.
+- Sending domain `laprogramucla.com` is onboarded under Compute → Email Service → Email Sending (records on `cf-bounce.laprogramucla.com`). Check sends in Email Sending's Activity log — the Email Routing summary shows binding sends as "dropped".
 - Pages requiring auth (`/settings`, `/feedback/view`) wrap their client component in a server component that checks the session via `getAuth()` and redirects to `/login`. The client component does not handle auth checks.
 
 #### Feedback form (`app/feedback/`)
@@ -87,6 +94,7 @@ All infrastructure is on Cloudflare. The `wrangler.jsonc` file defines every bin
 | Assets | `ASSETS` | Static files from `.open-next/assets` |
 | Service | `WORKER_SELF_REFERENCE` | Self-referencing worker binding (used by OpenNext) |
 | Images | `IMAGES` | Cloudflare Images transformation (avatar resizing to 300x300 webp) |
+| Send Email | `EMAIL` | Cloudflare Email Service — transactional email (magic links), sender restricted to `admin@laprogramucla.com` |
 
 #### Accessing Cloudflare resources in code
 
@@ -100,6 +108,7 @@ const { env } = await getCloudflareContext({ async: true });
 // env.storage   — R2 bucket (avatar storage)
 // env.ASSETS    — static asset fetcher
 // env.IMAGES    — Cloudflare Images
+// env.EMAIL     — Cloudflare Email Service (undefined under `next dev`)
 ```
 
 The `CloudflareEnv` interface in `cloudflare-env.d.ts` provides TypeScript types for all bindings. Regenerate it after changing `wrangler.jsonc`:
@@ -149,6 +158,7 @@ Wrangler supports all resources used in this project (Workers, D1, KV, R2, secre
 - `BETTER_AUTH_SECRET` — secret for BetterAuth token signing. Set via `wrangler secret put BETTER_AUTH_SECRET` for production, or in `.env` locally.
 - `BETTER_AUTH_URL` — base URL of the app. **Must match the port you're running on:** `http://localhost:3000` for `npm run dev`, `http://localhost:8787` for `npm run preview`. Update this when switching between the two. Use the production domain for prod.
 - `NEXT_PUBLIC_BUCKET_URL` — public URL of the R2 bucket for avatar images.
+- `EMAIL_LOCAL_SEND` — optional; `true` makes localhost magic links get emailed instead of printed to the terminal (`npm run preview` only). Has no effect in production.
 - `NEXTJS_ENV` — set in `.dev.vars` for local dev (`development`).
 - Copy `.env.example` to `.env` and fill in values for local development.
 
