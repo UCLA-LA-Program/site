@@ -28,13 +28,24 @@ npm run preview
 
 This will open a copy of the app on [http://localhost:8787](http://localhost:8787). Typically, the standard `npm run dev` should work, but you may need to use `preview` if you want to test things like emails. Be careful, as this enhanced functionality may have unintended side effects like sending actual emails to people.
 
+### Testing login locally
+
+When running locally (`dev` or `preview`), login emails are **not** sent. The magic link is printed to the terminal instead:
+
+```
+[email] login link for Jane Doe <jane@g.ucla.edu> (not emailed):
+http://localhost:3000/api/auth/magic-link/verify?token=...
+```
+
+Open that link to log in as that user — handy for testing as any LA without emailing them. To actually send the email (e.g. to check how it looks), set `EMAIL_LOCAL_SEND=true` in `.env` and use `npm run preview`; `npm run dev` cannot send email at all.
+
 ### Environment Variables
 
 Copy `.env.example` to `.env` and fill in the values:
 
 - `BETTER_AUTH_SECRET` — secret for signing auth tokens
 - `TURNSTILE_SECRET_KEY` — secret for Cloudflare Turnstile (DDOS protection)
-- `POSTMARK_SERVER_TOKEN` — token for Postmark, our email service
+- `EMAIL_LOCAL_SEND` — optional; set to `true` to really email login links when running locally with `npm run preview` (see above). Leave blank otherwise.
 - `AIRTABLE_API_KEY` — API key for Airtable access as our SOT
 - `AIRTABLE_BASE_ID` — This quarter's Airtable base ID; can be retrieved through the URL
 - `BETTER_AUTH_URL` — base URL of the app. **Must match the port you're running on:** `http://localhost:3000` for `npm run dev`, `http://localhost:8787` for `npm run preview`. Those two commands should auto-set this environment variable for you but if you are running into weird issues related to the URL while testing locally this is why.
@@ -64,6 +75,7 @@ const { env } = await getCloudflareContext({ async: true });
 env.data      // D1 database (auth + app tables)
 env.IMAGES    // Cloudflare Images
 env.storage   // R2 bucket (avatar storage)
+env.EMAIL     // Cloudflare Email Service (not available under `npm run dev`)
 ```
 
 After editing `wrangler.jsonc`, regenerate TypeScript types:
@@ -120,7 +132,8 @@ in the `laprogram` directory.
 
 Magic link login via BetterAuth. Server config in `lib/auth.ts`, client in `lib/auth-client.ts`.
 
-- Magic links are sent via Postmark (`lib/email.ts`). Before sending, the email is checked against the `user` table — if no account exists, a "no account found" email is sent instead.
+- Magic links are sent via [Cloudflare Email Service](https://developers.cloudflare.com/email-service/) from `admin@laprogramucla.com` (`lib/email.ts`; templates in `lib/email-templates.ts`). Before sending, the email is checked against the `user` table — if no account exists, nothing is sent.
+- Sent emails show up in the Cloudflare dashboard under Compute → Email Service → Email Sending → Activity log. The sending domain is `laprogramucla.com` and has a daily sending quota; request an increase there if a busy login day hits it.
 - Pages requiring auth (`/settings`, `/feedback/view`) use a server component wrapper that checks the session and redirects to `/login` if unauthenticated.
 - The feedback form is public for students and TAs, but LA-specific feedback types (Head LA, Observation) require login.
 
